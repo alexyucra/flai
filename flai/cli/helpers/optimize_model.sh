@@ -1,7 +1,7 @@
 #!/bin/bash
 # Script de otimização para Linux/macOS
 
-BASE_MODEL=${1:-"deepseek-coder:1.3b"}
+BASE_MODEL=${1:-"qwen2.5-coder:3b"}
 CUSTOM_NAME=${2:-"flai-coder"}
 
 echo "--- OTIMIZANDO MODELO: $BASE_MODEL -> $CUSTOM_NAME ---"

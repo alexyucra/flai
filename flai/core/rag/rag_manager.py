@@ -5,8 +5,9 @@ RAG Manager — busca semântica local e leve.
   quando instalado; senão chama a API `/api/embed` diretamente.
 - Chunks: `langchain_text_splitters.RecursiveCharacterTextSplitter` quando instalado;
   senão um divisor interno por linhas.
-- Índice: arquivo JSON em `.flai/vectordb/index.json` (sem chromadb — poucos MB de
-  dependências, adequado a máquinas com pouca RAM/disco).
+- Índice: SQLite em `.flai/vectordb/index.db` (vetores float32 em BLOB, ~3 KB por trecho).
+  Nada é carregado inteiro na memória; a busca lê os vetores em blocos. O antigo
+  `index.json` é convertido automaticamente na primeira abertura (sem reembedar).
 
 API pública mantida: is_available, index_project, search, get_context_for_prompt,
 add_file, clear_index, get_index_stats.
@@ -14,20 +15,47 @@ add_file, clear_index, get_index_stats.
 from __future__ import annotations
 
 import hashlib
+import heapq
 import json
 import math
 import shutil
+import sqlite3
+from array import array
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_EMBED_MODEL = "nomic-embed-text"
-INDEX_EXTENSIONS = {".py", ".md"}
+INDEX_EXTENSIONS = {".py", ".md", ".toml", ".yml", ".yaml", ".txt"}
 SKIP_DIRS = {".flai", ".venv", "venv", "env", "__pycache__", "node_modules", ".git",
              "data", "build", "dist", "assets", "logs"}
 MAX_FILE_BYTES = 200 * 1024
 EMBED_BATCH = 16
+SEARCH_BATCH = 512
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS files (path TEXT PRIMARY KEY, digest TEXT);
+CREATE TABLE IF NOT EXISTS chunks (
+    id INTEGER PRIMARY KEY, source TEXT NOT NULL, content TEXT NOT NULL, vector BLOB NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_chunks_source ON chunks(source);
+"""
+
+
+def _pack(v: List[float]) -> bytes:
+    return array("f", v).tobytes()
+
+
+def _unpack(blob: bytes) -> List[float]:
+    a = array("f")
+    a.frombytes(blob)
+    return a.tolist()
+
+
+def _dot_blob(q: List[float], blob: bytes) -> float:
+    a = array("f")
+    a.frombytes(blob)
+    return sum(x * y for x, y in zip(q, a))
 
 
 def _norm(v: List[float]) -> List[float]:
@@ -74,13 +102,15 @@ class RAGManager:
         self.extensions = extensions or INDEX_EXTENSIONS
         self.skip_dirs = SKIP_DIRS if skip_dirs is None else skip_dirs
         self.index_path = Path(index_path) if index_path else self.project_path / ".flai" / "vectordb"
-        self.index_file = self.index_path / "index.json"
+        self.index_db = self.index_path / "index.db"
+        self.legacy_json = self.index_path / "index.json"
+        self.index_file = self.index_db  # compatibilidade
+        self._db: Optional[sqlite3.Connection] = None
         cfg = self._load_rag_config()
         self.embed_model = embed_model or cfg.get("embedding_model", DEFAULT_EMBED_MODEL)
         self.chunk_size = int(chunk_size or cfg.get("chunk_size", 1000))
         self.chunk_overlap = int(chunk_overlap if chunk_overlap is not None else cfg.get("chunk_overlap", 200))
         self._embed_fn = embed_fn
-        self._index: Optional[Dict[str, Any]] = None
         self.backend = "custom" if embed_fn else None
         self.last_error: Optional[str] = None
 
@@ -163,30 +193,66 @@ class RAGManager:
             self.last_error = f"Ollama indisponível: {e}"
             return False
 
-    def _load(self) -> Dict[str, Any]:
-        if self._index is None:
-            if self.index_file.exists():
-                self._index = json.loads(self.index_file.read_text(encoding="utf-8"))
-            else:
-                self._index = {"model": self.index_key, "files": {}, "chunks": []}
-        return self._index
+    # ------------------------------------------------------------- SQLite
+    @property
+    def db(self) -> sqlite3.Connection:
+        if self._db is None:
+            self.index_path.mkdir(parents=True, exist_ok=True)
+            self._db = sqlite3.connect(self.index_db, check_same_thread=False)
+            self._db.executescript(SCHEMA)
+            self._migrate_json()
+        return self._db
+
+    def close(self) -> None:
+        if self._db is not None:
+            self._db.close()
+            self._db = None
+
+    def _meta(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def _set_meta(self, key: str, value: str) -> None:
+        self.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, value))
+
+    def _migrate_json(self) -> None:
+        """Converte o índice antigo (index.json) uma única vez, sem reembedar."""
+        if not self.legacy_json.exists() or self._db.execute("SELECT 1 FROM files LIMIT 1").fetchone():
+            return
+        try:
+            old = json.loads(self.legacy_json.read_text(encoding="utf-8"))
+            with self._db:
+                self._db.execute("INSERT OR REPLACE INTO meta VALUES ('model', ?)",
+                                 (old.get("model", ""),))
+                self._db.executemany("INSERT OR REPLACE INTO files VALUES (?, ?)",
+                                     list(old.get("files", {}).items()))
+                self._db.executemany(
+                    "INSERT INTO chunks (source, content, vector) VALUES (?, ?, ?)",
+                    [(c["source"], c["content"], _pack(c["vector"])) for c in old.get("chunks", [])])
+            self.legacy_json.unlink()
+            meta = self.index_path / "metadata.json"
+            if meta.exists():
+                meta.unlink()
+        except Exception as e:  # JSON corrompido: ignora e reindexa normalmente
+            self.last_error = f"migração do index.json falhou: {e}"
 
     def save(self) -> None:
-        """Persiste o índice (use após add_file)."""
-        self._save()
+        """Grava as alterações pendentes (use após add_file em lote)."""
+        self._set_meta("model", self.index_key)
+        self._set_meta("updated_at", datetime.now().isoformat())
+        self._set_meta("backend", self.backend or "")
+        self.db.commit()
 
-    def _save(self) -> None:
-        idx = self._load()
-        idx["model"] = self.index_key
-        idx["updated_at"] = datetime.now().isoformat()
-        self.index_path.mkdir(parents=True, exist_ok=True)
-        tmp = self.index_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(idx), encoding="utf-8")
-        tmp.replace(self.index_file)
-        meta = {"total_documents": len(idx["files"]), "total_chunks": len(idx["chunks"]),
-                "embedding_model": self.embed_model, "backend": self.backend,
-                "updated_at": idx["updated_at"]}
-        (self.index_path / "metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    def chunk_count(self, source: Optional[str] = None) -> int:
+        if source:
+            return self.db.execute("SELECT COUNT(*) FROM chunks WHERE source = ?", (source,)).fetchone()[0]
+        return self.db.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+
+    def sources(self) -> List[str]:
+        return [r[0] for r in self.db.execute("SELECT path FROM files ORDER BY path")]
+
+    def vectors(self, limit: int = 1) -> List[List[float]]:
+        return [_unpack(r[0]) for r in self.db.execute("SELECT vector FROM chunks LIMIT ?", (limit,))]
 
     def _project_files(self) -> List[Path]:
         files = []
@@ -206,7 +272,7 @@ class RAGManager:
         except ValueError:
             return Path(file_path).resolve().as_posix()
 
-    def add_file(self, file_path: Path, verbose: bool = False) -> bool:
+    def add_file(self, file_path: Path, verbose: bool = False, commit: bool = True) -> bool:
         """(Re)indexa um arquivo; ignora se o conteúdo não mudou."""
         file_path = Path(file_path)
         try:
@@ -214,17 +280,19 @@ class RAGManager:
         except Exception as e:
             self.last_error = str(e)
             return False
-        idx = self._load()
         key = self._rel(file_path)
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        if idx["files"].get(key) == digest and idx.get("model") == self.index_key:
+        row = self.db.execute("SELECT digest FROM files WHERE path = ?", (key,)).fetchone()
+        if row and row[0] == digest and self._meta("model") == self.index_key:
             return True
         chunks = self._split(text)
         vectors = self._embed(chunks) if chunks else []
-        idx["chunks"] = [c for c in idx["chunks"] if c["source"] != key]
-        idx["chunks"].extend({"source": key, "content": c, "vector": [round(x, 6) for x in v]}
-                             for c, v in zip(chunks, vectors))
-        idx["files"][key] = digest
+        self.db.execute("DELETE FROM chunks WHERE source = ?", (key,))
+        self.db.executemany("INSERT INTO chunks (source, content, vector) VALUES (?, ?, ?)",
+                            [(key, c, _pack(v)) for c, v in zip(chunks, vectors)])
+        self.db.execute("INSERT OR REPLACE INTO files VALUES (?, ?)", (key, digest))
+        if commit:
+            self.save()
         if verbose:
             print(f"  📄 {key}: {len(chunks)} chunks")
         return True
@@ -235,34 +303,38 @@ class RAGManager:
                 print(f"⚠️ {self.last_error}")
             return False
         try:
-            idx = self._load()
             self._embedder()  # define o backend antes de comparar o formato
-            if idx.get("model") != self.index_key:  # modelo/formato trocou: refaz tudo
-                self._index = {"model": self.index_key, "files": {}, "chunks": []}
-                idx = self._index
+            if self._meta("model") not in (None, self.index_key):  # modelo/formato trocou
+                self.db.execute("DELETE FROM chunks")
+                self.db.execute("DELETE FROM files")
+            self._set_meta("model", self.index_key)
             files = self._project_files()
             current = {self._rel(f) for f in files}
-            for gone in set(idx["files"]) - current:  # arquivos removidos
-                idx["files"].pop(gone, None)
-                idx["chunks"] = [c for c in idx["chunks"] if c["source"] != gone]
+            for gone in set(self.sources()) - current:  # arquivos removidos
+                self.db.execute("DELETE FROM files WHERE path = ?", (gone,))
+                self.db.execute("DELETE FROM chunks WHERE source = ?", (gone,))
             if verbose:
                 print(f"📚 Indexando {len(files)} arquivos com '{self.embed_model}'...")
             for f in files:
-                self.add_file(f, verbose=verbose)
-            self._save()
+                self.add_file(f, verbose=verbose, commit=False)
+            self.save()
             if verbose:
-                print(f"✅ {len(idx['chunks'])} chunks indexados ({self.backend})")
+                print(f"✅ {self.chunk_count()} chunks indexados ({self.backend})")
             return True
         except Exception as e:
+            self.db.rollback()
             self.last_error = str(e)
             if verbose:
                 print(f"❌ Erro na indexação: {e}")
             return False
 
-    def search(self, query: str, k: int = 5, verbose: bool = False) -> List[Dict[str, Any]]:
-        """Retorna [{source, content, score}] — score = distância (0 = idêntico)."""
-        idx = self._load()
-        if not idx["chunks"] or not query.strip():
+    def search(self, query: str, k: int = 5, verbose: bool = False,
+               prefix: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Retorna [{source, content, score, similarity}] — score = distância (0 = idêntico).
+
+        prefix: restringe a arquivos que começam com o caminho (ex.: "app/").
+        Lê os vetores em blocos (não carrega o índice inteiro na memória)."""
+        if not query.strip() or not self.index_db.exists() or not self.chunk_count():
             return []
         try:
             q = self._embed([query], kind="query")[0]
@@ -271,10 +343,29 @@ class RAGManager:
             if verbose:
                 print(f"❌ Erro na busca: {e}")
             return []
-        scored = sorted(((_dot(q, c["vector"]), c) for c in idx["chunks"]),
-                        key=lambda t: t[0], reverse=True)[:k]
-        return [{"source": c["source"], "content": c["content"], "score": round(1 - s, 4),
-                 "similarity": round(s, 4)} for s, c in scored]
+        sql, args = "SELECT id, vector FROM chunks", ()
+        if prefix:
+            sql, args = sql + " WHERE source LIKE ?", (prefix.rstrip("/") + "/%",)
+        best: List[tuple] = []  # heap (similaridade, id) com os k melhores
+        cur = self.db.execute(sql, args)
+        while True:
+            rows = cur.fetchmany(SEARCH_BATCH)
+            if not rows:
+                break
+            for cid, blob in rows:
+                s = _dot_blob(q, blob)
+                if len(best) < k:
+                    heapq.heappush(best, (s, cid))
+                elif s > best[0][0]:
+                    heapq.heapreplace(best, (s, cid))
+        best.sort(reverse=True)
+        out = []
+        for s, cid in best:
+            source, content = self.db.execute(
+                "SELECT source, content FROM chunks WHERE id = ?", (cid,)).fetchone()
+            out.append({"source": source, "content": content, "score": round(1 - s, 4),
+                        "similarity": round(s, 4)})
+        return out
 
     def get_context_for_prompt(self, query: str, max_tokens: int = 1500, k: int = 3) -> str:
         parts, total = [], 0
@@ -288,9 +379,9 @@ class RAGManager:
 
     def clear_index(self, verbose: bool = False) -> bool:
         try:
+            self.close()
             if self.index_path.exists():
                 shutil.rmtree(self.index_path)
-            self._index = None
             return True
         except Exception as e:
             if verbose:
@@ -298,12 +389,17 @@ class RAGManager:
             return False
 
     def get_index_stats(self) -> Dict[str, Any]:
-        stats = {"exists": self.index_file.exists(), "is_available": None,
-                 "path": str(self.index_path), "embedding_model": self.embed_model}
-        meta = self.index_path / "metadata.json"
-        if meta.exists():
-            try:
-                stats.update(json.loads(meta.read_text(encoding="utf-8")))
-            except Exception:
-                pass
+        stats = {"exists": False, "is_available": None, "path": str(self.index_path),
+                 "embedding_model": self.embed_model}
+        if not self.index_db.exists() and not self.legacy_json.exists():
+            return stats
+        try:
+            files = self.db.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+            chunks = self.chunk_count()
+            stats.update({"exists": chunks > 0, "total_documents": files, "total_chunks": chunks,
+                          "backend": self._meta("backend") or self.backend,
+                          "updated_at": self._meta("updated_at"),
+                          "size_bytes": self.index_db.stat().st_size})
+        except sqlite3.Error as e:
+            stats["error"] = str(e)
         return stats

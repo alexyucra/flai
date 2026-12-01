@@ -98,7 +98,7 @@ def test_undo_removes_created_file(tb, proj):
 
 @pytest.mark.parametrize("path", ["../fora.py", ".flai/config.json", "data/x.db"])
 def test_paths_are_confined(tb, path):
-    assert tb.run("ler_arquivo", {"caminho": path}).startswith("ERRO")
+    assert tb.run("ler_arquivo", {"caminho": path}).startswith(("ERRO", "BLOQUEADO"))
 
 
 def test_project_prefix_and_bare_names_resolve(tb, proj):
@@ -149,9 +149,21 @@ def test_fit_drops_history_then_trims_context():
     msgs = [{"role": "system", "content": "s" * 100},
             {"role": "user", "content": "u" * 3000}, {"role": "assistant", "content": "a" * 3000},
             {"role": "user", "content": "pergunta\n## Contexto\n" + "c" * 6000}]
-    out = Assistant._fit(list(msgs), budget=1000)
+    out = Assistant._fit(list(msgs), budget=1000, history_end=3)  # pergunta atual no índice 3
     assert out[0]["role"] == "system" and len(out) == 2
     assert out[-1]["content"].startswith("pergunta") and "cortado" in out[-1]["content"]
+
+
+def test_fit_never_drops_current_question_or_its_tool_calls():
+    """Bug real: sem histórico, a pergunta atual + chamada de ferramenta pareciam 'par antigo'
+    e eram apagadas; o modelo via o resultado da ferramenta sem saber o que foi perguntado."""
+    msgs = [{"role": "system", "content": "s" * 3900},
+            {"role": "user", "content": "o que faz o usuarios_controller?"},
+            {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "ler_arquivo"}}]},
+            {"role": "tool", "content": "class UsuariosController: ..."}]
+    out = Assistant._fit(list(msgs), budget=1000, history_end=1)
+    assert [m["role"] for m in out] == ["system", "user", "assistant", "tool"]
+    assert out[1]["content"] == "o que faz o usuarios_controller?"
 
 
 # ------------------------------------------------------------------- sessão

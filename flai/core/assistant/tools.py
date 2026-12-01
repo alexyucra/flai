@@ -21,6 +21,7 @@ from typing import Callable, Dict, List, Optional
 
 from flai.cli.console.console import console
 from flai.core.security import safe_join
+from flai.core.security.permissions import Level, Mode, Permissions, PermissionDenied
 from flai.core.executors.fleting_executor import FletingExecutor
 
 MAX_READ_CHARS = 3000
@@ -44,6 +45,9 @@ TOOL_SPECS = [
         ["caminho"]),
     _fn("buscar_no_codigo", "Procura um texto em todos os arquivos .py do projeto.",
         {"texto": S}, ["texto"]),
+    _fn("buscar_simbolo", "Onde está definida uma classe, método ou função (arquivo:linha, "
+        "assinatura) e quais arquivos importam esse arquivo.",
+        {"nome": {**S, "description": "ex.: UsuariosController, listar, get_title"}}, ["nome"]),
     _fn("editar_arquivo", "Substitui um trecho EXATO de um arquivo existente por outro.",
         {"caminho": S, "buscar": {**S, "description": "trecho exato atual"},
          "substituir": {**S, "description": "novo trecho"}}, ["caminho", "buscar", "substituir"]),
@@ -67,7 +71,7 @@ TOOL_SPECS = [
 ]
 TOOL_NAMES = {t["function"]["name"] for t in TOOL_SPECS}
 
-READ_TOOLS = {"listar_arquivos", "ler_arquivo", "buscar_no_codigo"}
+READ_TOOLS = {"listar_arquivos", "ler_arquivo", "buscar_no_codigo", "buscar_simbolo"}
 TOOL_TRIGGERS = [
     # (regex no pedido, ferramentas liberadas)
     (r"m[eé]todo|fun[cç][aã]o|\bdef\b", {"escrever_metodo"}),
@@ -82,7 +86,25 @@ TOOL_TRIGGERS = [
 ]
 
 
-def select_tools(text: str) -> List[Dict]:
+# Ferramentas do assistente liberadas por cada permissão de skill (SkillDefinition.tools)
+SKILL_TOOL_GROUPS = {
+    "files": {"listar_arquivos", "ler_arquivo", "buscar_no_codigo", "buscar_simbolo", "editar_arquivo",
+              "escrever_metodo", "criar_arquivo", "verificar_projeto"},
+    "fleting_cli": {"criar_crud", "fleting", "criar_listagem"},
+}
+
+
+def tools_for_skill(skill_tools) -> set:
+    """Nomes de ferramentas que a skill permite ('*' = todas)."""
+    if skill_tools is None or "*" in skill_tools:
+        return set(TOOL_NAMES)
+    allowed = set()
+    for t in skill_tools:
+        allowed |= SKILL_TOOL_GROUPS.get(t, {t} & TOOL_NAMES)
+    return allowed
+
+
+def select_tools(text: str, permitted: Optional[set] = None) -> List[Dict]:
     """
     Só as ferramentas relevantes para o pedido. Com 3 opções em vez de 9, um modelo de 3B
     escolhe certo com muito mais frequência (perguntas recebem só ferramentas de leitura).
@@ -95,6 +117,8 @@ def select_tools(text: str) -> List[Dict]:
     # Método novo/alterado: esconde editar_arquivo para não competir com escrever_metodo
     if re.search(r"m[eé]todo|fun[cç][aã]o|def", low):
         allowed.discard("editar_arquivo")
+    if permitted is not None:
+        allowed &= permitted
     return [t for t in TOOL_SPECS if t["function"]["name"] in allowed]
 
 
@@ -107,8 +131,12 @@ class BackupStore:
 
     def save(self, target: Path) -> None:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-        d = self.root / stamp
-        d.mkdir(parents=True, exist_ok=True)
+        # No Windows o relógio pode repetir o mesmo microssegundo: nunca sobrescrever um backup
+        d, n = self.root / stamp, 0
+        while d.exists():
+            n += 1
+            d = self.root / f"{stamp}_{n:03d}"
+        d.mkdir(parents=True)
         rel = target.relative_to(self.project_path).as_posix()
         existed = target.exists()
         if existed:
@@ -159,8 +187,14 @@ class ToolBox:
         handler = getattr(self, f"t_{name}", None)
         if name not in TOOL_NAMES or not handler:
             return f"ERRO: ferramenta '{name}' não existe. Use: {', '.join(sorted(TOOL_NAMES))}"
+        self.permissions = Permissions.load(self.project_path)  # relê: mudanças valem na hora
+        if self.permissions.mode_for_tool(name) is Mode.DENY:
+            return (f"BLOQUEADO: '{name}' está desabilitada nas permissões do projeto. "
+                    "Diga ao usuário (flai permissions list).")
         try:
             out = handler(**{k: v for k, v in args.items() if isinstance(k, str)})
+        except PermissionDenied as e:
+            return f"BLOQUEADO: {e}. Não tente outro caminho; informe o usuário."
         except TypeError as e:
             return f"ERRO: argumentos inválidos para {name}: {e}"
         except Exception as e:
@@ -171,13 +205,12 @@ class ToolBox:
         return out
 
     # ------------------------------------------------------------- caminhos
-    def _path(self, rel: str) -> Path:
+    def _path(self, rel: str, write: bool = False) -> Path:
         rel = (rel or "").strip().strip("'\"`").replace("\\", "/")
         rel = re.sub(rf"^{re.escape(self.project_path.name)}/", "", rel)  # "demo/app/x" → "app/x"
-        p = safe_join(self.project_path, rel)
-        if BLOCKED_PARTS & set(p.relative_to(self.project_path).parts):
-            raise PermissionError(f"pasta protegida: {rel}")
-        return p
+        perms = getattr(self, "permissions", None) or Permissions.load(self.project_path)
+        # Sempre dentro do projeto; escrita só nas pastas de `escrita_pastas`
+        return perms.check_write(rel or ".") if write else perms.check_read(rel or ".")
 
     def _rel(self, p: Path) -> str:
         return p.relative_to(self.project_path).as_posix()
@@ -211,6 +244,25 @@ class ToolBox:
             text = text[:MAX_READ_CHARS] + f"\n...(truncado, {len(text)} caracteres no total)"
         return f"# {self._rel(p)}\n{text}"
 
+    def t_buscar_simbolo(self, nome: str) -> str:
+        from flai.core.project_map import ProjectMap
+        pm = ProjectMap(self.project_path)
+        try:
+            pm.refresh()
+            hits = pm.find((nome or "").strip().split(".")[-1], limit=8)
+            if not hits:
+                return f"Nenhum símbolo '{nome}' encontrado. Tente buscar_no_codigo."
+            lines = []
+            for s in hits:
+                owner = f"{s.parent}." if s.parent else ""
+                lines.append(f"{s.path}:{s.line}  {s.kind} {owner}{s.signature}")
+            deps = pm.dependents(hits[0].path)
+            if deps:
+                lines.append(f"Importado por: {', '.join(deps[:10])}")
+            return "\n".join(lines)
+        finally:
+            pm.close()
+
     def t_buscar_no_codigo(self, texto: str) -> str:
         if not texto:
             return "ERRO: informe o texto"
@@ -227,8 +279,10 @@ class ToolBox:
 
     # --------------------------------------------------------------- escrita
     def _write(self, p: Path, new: str) -> str:
-        old = p.read_text(encoding="utf-8") if p.exists() else ""
         rel = self._rel(p)
+        # Toda escrita (inclusive de geradores) respeita escrita_pastas e o modo "negar"
+        (getattr(self, "permissions", None) or Permissions.load(self.project_path)).check_write(rel)
+        old = p.read_text(encoding="utf-8") if p.exists() else ""
         if old == new:
             return f"{rel}: nenhuma alteração"
         # Valida ANTES de mostrar ao usuário: diff quebrado volta direto para o modelo corrigir
@@ -248,7 +302,9 @@ class ToolBox:
         diff = "".join(difflib.unified_diff(old.splitlines(True), new.splitlines(True),
                                             f"a/{rel}", f"b/{rel}", n=2))
         self._show_diff(diff, rel, created=not p.exists())
-        if not (self.confirm and self.confirm(f"Aplicar alteração em {rel}?")):
+        perms = getattr(self, "permissions", None) or Permissions.load(self.project_path)
+        auto = perms.mode(Level.WRITE) is Mode.ALLOW  # "escrita: permitir" aplica sem perguntar
+        if not auto and not (self.confirm and self.confirm(f"Aplicar alteração em {rel}?")):
             self.failed_writes.append(rel)
             return f"CANCELADO pelo usuário: {rel} não foi alterado. Pergunte o que ajustar."
         self.backups.save(p)
@@ -287,7 +343,7 @@ class ToolBox:
             return str(e.exc_value).splitlines()[0] if e.exc_value else str(e)
 
     def t_editar_arquivo(self, caminho: str, buscar: str, substituir: str) -> str:
-        p = self._path(caminho)
+        p = self._path(caminho, write=True)
         if not p.is_file():
             return f"ERRO: arquivo não encontrado: {caminho}. Use criar_arquivo."
         text = p.read_text(encoding="utf-8")
@@ -337,7 +393,7 @@ class ToolBox:
 
     def t_escrever_metodo(self, caminho: str, codigo: str, classe: str = "") -> str:
         import ast
-        p = self._path(caminho)
+        p = self._path(caminho, write=True)
         if not p.is_file():
             return f"ERRO: arquivo não encontrado: {caminho}"
         text = p.read_text(encoding="utf-8")
@@ -387,7 +443,7 @@ class ToolBox:
         return "\n".join(out)
 
     def t_criar_arquivo(self, caminho: str, conteudo: str) -> str:
-        return self._write(self._path(caminho), conteudo if conteudo.endswith("\n") else conteudo + "\n")
+        return self._write(self._path(caminho, write=True), conteudo if conteudo.endswith("\n") else conteudo + "\n")
 
     # ------------------------------------------------------------- geradores
     def _columns_of(self, name: str) -> List[str]:

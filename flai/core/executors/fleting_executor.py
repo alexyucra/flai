@@ -47,11 +47,8 @@ ALLOWED_COMMANDS: Dict[Tuple[str, ...], bool] = {
     ("db", "seed"): False,
 }
 
-# Apagam arquivos ou executam código Python do projeto
-SENSITIVE_COMMANDS = {
-    ("delete", "page"), ("delete", "view"), ("delete", "model"), ("delete", "controller"),
-    ("db", "migrate"), ("db", "rollback"), ("db", "seed"), ("list", "routes"),
-}
+from flai.core.security.permissions import (Level, Mode, Permissions, fleting_level,
+                                            decide as decide_permission)
 
 Confirm = Callable[[str], bool]
 
@@ -146,10 +143,17 @@ class FletingExecutor:
             return 2, f"Uso: fleting {' '.join(key)} (sem argumentos extras)"
 
         full = [*key, *rest]
-        if key in SENSITIVE_COMMANDS and not preconfirmed:
-            question = f"Executar 'fleting {' '.join(full)}'? (altera o projeto ou executa código dele)"
-            if not (self.confirm and self.confirm(question)):
-                return 3, f"Cancelado: fleting {' '.join(full)}"
+        # Nível (leitura/escrita/execução/destrutivo) e modo vêm de .flai/permissions.yaml
+        level = fleting_level(full)
+        mode = Permissions.load(self.project_path).mode(level)
+        if level is Level.WRITE and mode is Mode.ASK:
+            # Geradores (create, db make) só criam arquivos novos: "perguntar" vale para
+            # edições com diff. Para bloqueá-los, configure escrita: negar.
+            mode = Mode.ALLOW
+        question = f"Executar 'fleting {' '.join(full)}'? (nível: {level.value})"
+        blocked = decide_permission(mode, self.confirm, question, preconfirmed)
+        if blocked:
+            return 3, f"{blocked.capitalize()}: fleting {' '.join(full)}"
 
         code, out, err = self.run(full)
         return code, (out + err).strip()

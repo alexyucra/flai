@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 from flai.cli.console.console import console
 from flai.core.security import safe_name, safe_join, UnsafePathError
+from flai.core.security.permissions import Permissions as _Perms
 
 class FormAgent:
     def __init__(self, project_path: Optional[Path] = None):
@@ -73,7 +74,8 @@ class FormAgent:
         lines.append('            self.on_submit(data)')
         
         content = '\n'.join(lines)
-        form_path.write_text(content)
+        _Perms.load(self.project_path).check_write(form_path.resolve().relative_to(Path(self.project_path).resolve()).as_posix())
+        form_path.write_text(content, encoding="utf-8")
         
         console.print(f"[green]✅ Formulário '{form_name}' criado em: {form_path}[/green]")
         return {"success": True, "form": form_name, "message": f"Formulário '{form_name}' criado"}
