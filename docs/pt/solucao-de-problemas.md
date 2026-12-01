@@ -26,6 +26,8 @@
     O modelo não cabe nem com folga mínima. Opções:
 
     - feche programas pesados (navegador, IDE) e rode `/tokens refresh`;
+    - veja se há outro modelo carregado no Ollama (`ollama ps`) e libere com
+      `ollama stop <modelo>` (não apaga nada; recarrega no próximo uso);
     - use `qwen2.5-coder:1.5b` em `.flai/config.json`;
     - ative `OLLAMA_KV_CACHE_TYPE=q8_0` e `OLLAMA_FLASH_ATTENTION=1`.
 
@@ -48,13 +50,33 @@
 
 ## Assistente
 
-??? question "`⚠️ Contexto de 2048 tokens é pequeno para o assistente`"
-    Use `"context_tokens": 8192` (ou no mínimo 4096) em `.flai/config.json`. No 3B, 8192
-    custa só ~300 MB de RAM.
+??? question "`ℹ️ Contexto de 2048 tokens: respostas mais curtas`"
+    Aparece uma vez por sessão. O FLAI funciona em modo compacto, mas responde melhor com
+    `flai config set context_tokens 8192` (ou no mínimo 4096). No 3B, 8192 custa só ~300 MB de RAM.
+
+??? question "O FLAI perguntou: A qual você se refere?"
+    O nome citado existe em mais de um lugar (ex.: `listar` em dois controllers). Responda
+    com o número ou parte do nome, ou cite a entidade na frase ("o listar de produtos").
+
+??? question "`🚫 ... recusada (não serve para este pedido)`"
+    O modelo tentou uma ferramenta que não vale para o pedido: escrita numa pergunta, comando
+    `fleting` fora de projeto Fleting ou bloqueado nas [permissões](permissoes.md). Nada foi
+    executado.
+
+??? question "`BLOQUEADO: ... fora das pastas permitidas`"
+    A escrita está restrita por `escrita_pastas`. Veja `flai permissions list` e libere com
+    `flai permissions paths add <pasta>`.
+
+??? question "`criar crud de X` não executou"
+    Num projeto que não é Fleting, a skill `python-geral` não usa a CLI `fleting`
+    (`/skill use fleting` para forçar). Perguntas e negações também não executam: escreva o
+    pedido direto ("criar crud de produtos").
 
 ??? question "O modelo respondeu sem ler o arquivo / inventou código"
-    Cite o arquivo pelo nome (`usuarios_controller`) para que ele entre inteiro no contexto,
-    ou pergunte "leia o arquivo X e ...". Confira o foco com `/contexto`.
+    Cite o arquivo ou o método pelo nome (`usuarios_controller`, `UsuariosController.listar`)
+    para que ele entre no contexto. Confira o foco escolhido em `/tokens` e o histórico em
+    `/contexto`. Para listar métodos, pergunte "quais métodos ele tem?": a resposta vem do
+    mapa, não do modelo.
 
 ??? question "`⚠️ Alteração NÃO aplicada`"
     A proposta tinha erro de sintaxe (e o modelo não conseguiu corrigir) ou você cancelou.

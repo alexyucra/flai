@@ -16,7 +16,10 @@ flowchart TB
         EX[executors/fleting_executor.py<br/>allowlist]
         RS[resources/memory.py<br/>ResourceGuard]
         RG[rag/ · context/<br/>índices e documentações]
-        SC[security/<br/>safe_join · safe_name]
+        SC[security/<br/>safe_join · permissions · action_policy]
+        SK[skills/<br/>SkillManager]
+        PM[project_map.py<br/>SQLite]
+        MD[models/<br/>ModelRegistry]
     end
     OM[cli/utils/ollama_manager.py<br/>/api/chat · /api/generate · /api/create]
     OL[(Ollama)]
@@ -31,6 +34,9 @@ flowchart TB
     AS -->|ferramentas| PJ
     RT --> RS
     AS --> SC
+    RT --> SK
+    RT --> PM
+    RT --> MD
 ```
 
 | Módulo | Responsabilidade |
@@ -48,6 +54,13 @@ flowchart TB
 | `flai/cli/utils/ollama_manager.py` | Descoberta/início do Ollama, modelos, `chat()` com tools e streaming, modelo derivado |
 | `flai/core/rag/`, `flai/core/context/` | Índice do código e das documentações (Flet, Fleting, suas) |
 | `flai/core/security/` | `safe_join` (confinamento de caminhos), `safe_name`, validação de URLs |
+| `flai/core/security/permissions.py` | Níveis (leitura/escrita/execução/destrutivo), modos e pastas: `.flai/permissions.yaml` |
+| `flai/core/security/action_policy.py` | Decide se uma intenção reconhecida é pedido (executa), pergunta/negação (conversa) ou ambígua (confirma) |
+| `flai/core/skills/skill_manager.py` | Skills por contexto: instruções, documentações, ferramentas, pastas do mapa, seleção automática |
+| `flai/core/models/registry.py` | Modelo por papel (code/chat/embed), catálogo, escolha do papel pela mensagem |
+| `flai/core/project_map.py` | Mapa do projeto em SQLite (símbolos, linhas, imports, herança), visão geral |
+| `flai/core/assistant/focus.py` | Qual arquivo/método a mensagem cita; ambíguo → pergunta |
+| `flai/core/assistant/context_builder.py` | Orçamento do contexto do turno por fonte |
 
 ## Fluxo de uma mensagem
 
@@ -72,12 +85,16 @@ sequenceDiagram
 
 ### 1. Roteamento
 
-1. `fleting ...` → executor direto.
+0. Seleciona a [skill](skills.md) da mensagem/projeto.
+1. `fleting ...` → executor direto (se a skill permitir a CLI Fleting).
 2. `sim`/`não` com sugestão pendente → a sugestão vira um comando ("Quer que eu crie X?" →
    "crie X") e vai para o assistente.
 3. Regex **ancorados** (frase inteira ou padrões explícitos): `criar crud de X`,
    `criar página X`, `criar model X`, `ajuda`, `sair` → atalhos.
-4. Todo o resto → assistente.
+4. Antes de executar um atalho, a [Action Policy](seguranca.md#action-policy-pedido-ou-pergunta)
+   confere se é um pedido (e não pergunta ou negação).
+5. Análise geral do projeto e "quais métodos ele tem?" → resposta pelo mapa (sem LLM).
+6. Todo o resto → assistente (papel code ou chat, foco, contexto com orçamento).
 
 !!! note "Por que regex ancorados"
     Antes, `r"q"` (sair) casava com "verifi**q**ue" e `r"\?"` (ajuda) com qualquer
@@ -96,11 +113,11 @@ anterior. A ordem é escolhida para isso:
 [pergunta + contexto do turno + dica]          ← novo a cada mensagem
 ```
 
-- **Mapa do código:** cada `.py` de `app/` e `configs/` com classes e métodos, via `ast`.
-  Poucas centenas de tokens para o projeto inteiro.
-- **Contexto do turno:** foco, arquivo resolvido (citado pelo nome; "o model dele" com
-  foco `usuarios` → `usuarios_model.py`; "corrija ele" → arquivo recente), trechos do RAG e
-  das documentações.
+- **Mapa do código:** do [Project Map](contexto.md#mapa-do-projeto) (cache SQLite), nas pastas
+  da skill ativa, com tamanho proporcional ao contexto.
+- **Contexto do turno:** montado pelo [Focus Resolver e Context Builder](contexto.md): arquivo
+  ou método em foco (pergunta se ambíguo), relacionados, RAG e documentações, cada um com sua
+  fatia do orçamento.
 - **Dica de ferramentas:** `(Ferramentas indicadas: ...)` no fim. A lista de tools fica fixa
   para não quebrar o cache, e chamadas fora da dica são recusadas com orientação.
 - **Aquecimento:** ao abrir o shell, uma chamada com `num_predict: 1` carrega o modelo e
@@ -113,9 +130,14 @@ executada e o resultado volta como mensagem `tool`. Proteções:
 
 - **StreamGate:** segura o início da resposta se parecer JSON de ferramenta escrito como
   texto (comum em modelos pequenos), interpreta e executa. Texto normal passa direto.
-- **Chamada repetida idêntica:** é bloqueada e o modelo é instruído a encerrar.
-- **Orçamento:** `num_ctx − resposta − ferramentas (~1000) − margem`. Primeiro remove trocas
-  antigas, depois encurta o maior contexto. O system nunca é cortado.
+- **Chamada repetida idêntica:** encerra o loop e vai para a resposta final.
+- **Limite de passos:** uma última chamada sem ferramentas obriga o modelo a responder com o que
+  já encontrou; em seguida vem a lista do que foi consultado e do que não foi executado.
+- **Orçamento:** `num_ctx − resposta − ferramentas − margem`. Primeiro remove trocas de turnos
+  anteriores, depois encurta o maior contexto. O system, a pergunta atual e as chamadas de
+  ferramenta do turno nunca são removidos.
+- **Contexto pequeno (< 4096):** regras compactas, só as ferramentas indicadas e, para
+  perguntas com o arquivo já no contexto, resposta sem ferramentas.
 - **Honestidade:** se alguma escrita foi rejeitada ou cancelada, a resposta termina com
   `⚠️ Alteração NÃO aplicada`.
 

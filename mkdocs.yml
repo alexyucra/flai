@@ -41,6 +41,7 @@ theme:
 
 nav:
   - Início: index.md
+  - Novidades: pt/novidades.md
   - Primeiros passos:
       - Instalação: pt/instalacao.md
       - Comandos (CLI): pt/cli.md
@@ -49,6 +50,9 @@ nav:
       - Assistente: pt/assistente.md
       - Geradores (CRUD, listagem, Fleting): pt/geradores.md
       - Modelos e desempenho: pt/modelos.md
+      - Skills: pt/skills.md
+      - Permissões: pt/permissoes.md
+      - Contexto, foco e mapa: pt/contexto.md
   - Referência:
       - Arquitetura: pt/arquitetura.md
       - Segurança: pt/seguranca.md

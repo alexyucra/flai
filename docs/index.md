@@ -42,6 +42,12 @@ Quer que eu crie a listagem de usuarios na usuarios_view?
 - **Geradores determinísticos:** CRUD completo (página, migration com `CREATE TABLE`, migrate e
   verificação) e listagem em tabela (`ft.DataTable`), confiáveis mesmo com modelos pequenos.
 - **Comandos Fleting:** executa a CLI `fleting` (create, list, db, doctor) por uma allowlist.
+- **Entende o pedido:** perguntas e negações não executam comandos; se não estiver claro qual
+  arquivo ou método você quer, ele pergunta.
+- **Configurável:** [permissões](pt/permissoes.md) por nível e pasta, [skills](pt/skills.md)
+  por tipo de projeto (não só Fleting) e [um modelo por papel](pt/modelos.md#modelos-por-papel).
+- **Mapa do projeto:** visão geral, métodos (inclusive herdados) e quem importa cada arquivo,
+  na hora e sem inventar.
 - **Busca semântica (RAG):** indexa o código e documentações (Flet, Fleting, as suas) para
   respostas com contexto.
 - **Controle de recursos:** mede a RAM, escolhe o contexto seguro e cria um modelo derivado
@@ -87,13 +93,17 @@ flowchart LR
 <div class="grid cards" markdown>
 
 - **[Instalação](pt/instalacao.md)**: Python, Ollama, modelo e primeiro projeto.
-- **[Comandos (CLI)](pt/cli.md)**: `flai init`, `shell`, `rag`, `context`, `history`, `config`.
+- **[Novidades](pt/novidades.md)**: o que mudou nesta atualização.
+- **[Comandos (CLI)](pt/cli.md)**: `flai init`, `shell`, `rag`, `context`, `skill`, `permissions`, `models`.
 - **[Assistente](pt/assistente.md)**: como a conversa, as ferramentas e a memória funcionam.
 - **[Geradores](pt/geradores.md)**: CRUD, listagem e comandos Fleting.
 - **[Modelos e desempenho](pt/modelos.md)**: escolha do modelo, RAM, velocidade e ajustes.
 - **[Configuração](pt/configuracao.md)**: `.flai/config.json` e variáveis de ambiente.
+- **[Skills](pt/skills.md)**: Fleting, Python genérico e as suas.
+- **[Permissões](pt/permissoes.md)**: leitura, escrita, execução, destrutivo e pastas.
+- **[Contexto](pt/contexto.md)**: mapa do projeto, foco e busca.
 - **[Arquitetura](pt/arquitetura.md)**: módulos, fluxo de uma mensagem e decisões de design.
-- **[Segurança](pt/seguranca.md)**: sandbox do projeto, confirmações e allowlist.
+- **[Segurança](pt/seguranca.md)**: sandbox do projeto, Action Policy, confirmações e allowlist.
 - **[Solução de problemas](pt/solucao-de-problemas.md)**: erros comuns e diagnóstico.
 
 </div>

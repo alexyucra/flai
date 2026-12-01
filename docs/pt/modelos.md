@@ -1,4 +1,64 @@
-# Qwen2.5-Coder 3B no FLAI: introspecção e ajuste para RAM limitada
+# Modelos e desempenho
+
+## Modelos por papel
+
+O FLAI pode usar um modelo para cada papel:
+
+| Papel | Uso | Padrão |
+|---|---|---|
+| `code` | Pedidos de alteração ("adicione", "corrija", "crie") | `qwen2.5-coder:3b` |
+| `chat` | Perguntas, explicações, análises (só ferramentas de leitura) | mesmo do `code` |
+| `embed` | Busca semântica (RAG) | `nomic-embed-text` |
+
+Com `code` e `chat` iguais (padrão), nada é trocado. Com modelos diferentes, o FLAI escolhe
+o papel pela mensagem, troca o modelo e **descarrega o anterior da RAM** (um por vez).
+
+```bash
+flai models list                    # catálogo, instalados e papel de cada um
+flai models set chat qwen2.5:3b     # papéis: code | chat | embed
+flai models pull qwen2.5:3b
+flai models test                    # mini-teste de velocidade e qualidade (um modelo por vez)
+```
+
+No shell: `/modelos`. A configuração fica em `.flai/config.json`:
+
+```json
+{ "models": { "code": "qwen2.5-coder:3b", "chat": "qwen2.5:3b", "embed": "nomic-embed-text" } }
+```
+
+As chaves antigas `model` e `embedding_model` continuam funcionando.
+
+### Catálogo
+
+| Modelo | Papéis | Disco | RAM livre | Ferramentas | Observação |
+|---|---|---|---|---|---|
+| `qwen2.5-coder:1.5b` | code, chat | 1,0 GB | ~3 GB | ✅ | Mais leve |
+| `qwen2.5-coder:3b` | code, chat | 1,9 GB | ~4 GB | ✅ | **Recomendado para código** |
+| `qwen2.5-coder:7b` | code, chat | 4,7 GB | ~6,5 GB | ✅ | Melhor código, mais RAM |
+| `qwen2.5:3b` | chat | 1,9 GB | ~4 GB | ✅ | **Recomendado para conversa em português** |
+| `qwen2.5:1.5b` | chat | 1,0 GB | ~3 GB | ✅ | Conversa leve |
+| `llama3.2:3b` | chat | 2,0 GB | ~4 GB | ✅ | Alternativa |
+| `deepseek-coder:1.3b` | code | 0,8 GB | ~2,5 GB | ❌ | Sem tool calling: não lê nem edita arquivos pelo FLAI |
+| `nomic-embed-text` | embed | 0,3 GB | ~0,6 GB | — | Embeddings do RAG |
+
+### Mini-teste medido (CPU, 16 GB, dezembro/2026)
+
+| Modelo | Velocidade | Qualidade |
+|---|---|---|
+| `qwen2.5-coder:3b` | ~8 tok/s | Melhor: código direto e correto |
+| `qwen2.5-coder:1.5b` | ~22 tok/s | Bom, mas explica demais e às vezes corta |
+| `deepseek-coder:1.3b` | ~27 tok/s | Errou o contexto (método no Model) e não usa ferramentas |
+
+### Contexto pequeno (2048 tokens)
+
+Funciona, com ajustes automáticos: regras resumidas no prompt, mapa do código menor, só as
+ferramentas necessárias e resposta sem ferramentas quando o arquivo já está no contexto. O
+aviso aparece uma vez por sessão; detalhes em `/tokens`. Para respostas melhores, use 4096
+ou 8192 se a RAM permitir (`flai config set context_tokens 8192`).
+
+---
+
+## Qwen2.5-Coder 3B: introspecção e ajuste para RAM limitada
 
 Este guia explica como inspecionar o modelo `qwen2.5-coder:3b`, como derivar dele o modelo
 do FLAI e quais parâmetros mudam velocidade, qualidade e consumo de RAM.

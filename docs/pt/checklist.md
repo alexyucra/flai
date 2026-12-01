@@ -1,6 +1,6 @@
 # Status e roadmap
 
-Situação em **11/11/2026** (versão 0.1.x).
+Situação em **01/12/2026** (versão 0.1.x). Veja também [Novidades](novidades.md).
 
 ## Implementado
 
@@ -11,7 +11,11 @@ Situação em **11/11/2026** (versão 0.1.x).
 | Conversa com memória (últimas 6 trocas) | ✅ |
 | Foco da sessão e arquivos recentes | ✅ |
 | `sim`/`não` executa ou recusa a sugestão pendente | ✅ |
-| Tool calling (10 ferramentas) com loop de até 5 passos | ✅ |
+| Tool calling (11 ferramentas) com loop de até 5 passos | ✅ |
+| Resposta final com o que encontrou ao atingir o limite de passos | ✅ |
+| Foco: pergunta quando o arquivo/método é ambíguo | ✅ |
+| Contexto do turno com orçamento por fonte | ✅ |
+| Modo compacto para contexto de 2048 | ✅ |
 | Diff + confirmação + backup + `/desfazer` em toda escrita | ✅ |
 | Validação de sintaxe antes do diff, com correção pelo modelo | ✅ |
 | Aviso quando uma alteração não foi aplicada | ✅ |
@@ -27,7 +31,8 @@ Situação em **11/11/2026** (versão 0.1.x).
 | CRUD: diagnóstico, plano, confirmação única, `CREATE TABLE`, verificação | ✅ |
 | CRUD idempotente (não duplica migrations) | ✅ |
 | Listagem com `ft.DataTable` a partir da migration | ✅ |
-| CLI Fleting por allowlist com confirmação de comandos sensíveis | ✅ |
+| CLI Fleting por allowlist com níveis de permissão | ✅ |
+| Action Policy: perguntas e negações não executam | ✅ |
 | Formulários (`criar form de X`) | ⚠️ gerador antigo, sem diff/confirmação |
 
 ### Modelo e recursos
@@ -39,20 +44,24 @@ Situação em **11/11/2026** (versão 0.1.x).
 | Folga mínima com aviso (não bloqueia) | ✅ |
 | Respostas curtas; longas só para documentação | ✅ |
 | `keep_alive` configurável | ✅ |
+| Modelos por papel (code/chat/embed), um por vez na RAM | ✅ |
+| `flai models list/set/pull/test` | ✅ |
 
 ### Contexto
 
 | Recurso | Status |
 |---|---|
-| Mapa do código via `ast` | ✅ |
-| RAG do código (`flai rag`) | ✅ |
+| Mapa do projeto em SQLite (símbolos, linhas, imports, herança) | ✅ |
+| Visão geral do projeto e lista de métodos sem LLM | ✅ |
+| RAG do código em SQLite (`flai rag`) | ✅ |
+| Skills por contexto (`flai skill`) | ✅ |
 | Documentações gerenciadas (`flai context`, painel web) | ✅ |
 
 ### Qualidade
 
 | Recurso | Status |
 |---|---|
-| Testes do assistente sem LLM (23) | ✅ |
+| Testes sem LLM (~230: assistente, segurança, permissões, intenções, skills, modelos, mapa, foco, RAG) | ✅ |
 | Testes de segurança | ✅ |
 | Testes e2e com Fleting + Ollama | ✅ |
 | Documentação MkDocs + deploy automático | ✅ |
@@ -67,6 +76,10 @@ Situação em **11/11/2026** (versão 0.1.x).
 
 ## Roadmap
 
+- [ ] Plano e execução em vários arquivos, com desfazer em lote (Fase 4)
+- [ ] Validação após alterações: `pytest` e `fleting doctor`, com correção iterativa (Fase 5)
+- [ ] Reconhecer pedidos fora do regex por similaridade (embeddings), sempre com confirmação
+- [ ] Página "Skills" no painel web
 - [ ] Formulário de cadastro com diff/confirmação (`criar_formulario`), sugerido após a listagem
 - [ ] Ações de editar/excluir na listagem
 - [ ] Sessões persistentes: retomar a memória da conversa entre execuções
