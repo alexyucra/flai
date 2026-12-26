@@ -17,6 +17,7 @@ import re
 import sqlite3
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
+from flai.core.security.permissions import Permissions as _Perms
 
 from flai.core.executors.fleting_executor import (
     FletingExecutor, FletingNameError, fleting_name, Confirm,
@@ -180,6 +181,7 @@ class CRUDAgent:
         for m in missing:
             code += "\n" + CRUD_METHODS[m]
         compile(code, str(path), "exec")  # nunca grava arquivo quebrado
+        _Perms.load(self.project_path).check_write(path.resolve().relative_to(Path(self.project_path).resolve()).as_posix())
         path.write_text(code, encoding="utf-8")
         return True
 
@@ -222,6 +224,14 @@ def down(db):
 '''
 
     def create(self, entity: Optional[str], fields: Optional[List[str]] = None) -> Dict:
+        try:
+            return self._create(entity, fields)
+        except PermissionError as e:  # inclui PermissionDenied (.flai/permissions.yaml)
+            return {"success": False, "type": "crud_result", "entity": entity or "",
+                    "fields": fields or [], "steps": [],
+                    "errors": [f"Bloqueado pelas permissões: {e}"]}
+
+    def _create(self, entity: Optional[str], fields: Optional[List[str]] = None) -> Dict:
         result = {"success": False, "type": "crud_result", "entity": entity or "",
                   "fields": fields or [], "steps": [], "errors": []}
         try:
@@ -311,6 +321,7 @@ def down(db):
                 if not migration:
                     result["errors"].append("Migration não encontrada após 'db make'.")
                     return result
+                _Perms.load(self.project_path).check_write(migration.resolve().relative_to(Path(self.project_path).resolve()).as_posix())
                 migration.write_text(self._migration_code(name, cols), encoding="utf-8")
                 console.print(f"  ✅ {migration.name}: CREATE TABLE {name}")
             if step == "db_migrate" and not self._run(result, step, ["db", "migrate"]):

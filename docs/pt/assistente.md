@@ -10,16 +10,25 @@ Código: `flai/core/assistant/` (`session.py`, `tools.py`, `assistant.py`), inte
 
 ```
 mensagem
+  ├─ skill ativa (Fleting, Python, ...)            → instruções, documentações, ferramentas
   ├─ "fleting ..."  ou comando exato (criar crud de X, criar página X, ajuda, sair)
+  │      → Action Policy: pedido claro executa; pergunta/negação conversa; ambíguo confirma
   │      → atalho determinístico, instantâneo (sem LLM)
   ├─ "sim" / "não" para uma sugestão pendente
   │      → vira o comando sugerido ("crie a listagem de usuarios na usuarios_view")
+  ├─ "analise o projeto" / "quais métodos ele tem?"
+  │      → resposta pelo mapa do projeto (sem LLM, sem inventar)
   └─ todo o resto → assistente:
+         papel: alteração → code (escrita) · pergunta → chat (só leitura)
+         foco: qual arquivo/método? ambíguo → pergunta a você
          system fixo + mapa do código     (em cache no Ollama)
          + histórico (últimas 6 trocas)
-         + pergunta + contexto do turno   (foco, arquivo citado, RAG)
-         → modelo decide: responder ou chamar ferramentas (até 5 passos)
+         + pergunta + contexto do turno   (foco, relacionados, RAG, docs — com orçamento)
+         → modelo responde ou chama ferramentas (até 5 passos)
+         → no limite: responde com o que já encontrou + o que consultou
 ```
+
+Detalhes de foco e orçamento em [Contexto](contexto.md).
 
 ## Exemplo
 
@@ -45,13 +54,18 @@ Quer que eu crie a listagem de usuarios na usuarios_view?
 | Ferramenta | O que faz | Segurança |
 |---|---|---|
 | `listar_arquivos`, `ler_arquivo`, `buscar_no_codigo` | leitura | só dentro do projeto; `.flai`, `.git`, `data`, venv bloqueados |
+| `buscar_simbolo` | onde está uma classe/método (arquivo:linha, assinatura) e quem importa o arquivo | leitura |
 | `escrever_metodo` | cria **ou substitui** um método inteiro numa classe (indentação via `ast`) | diff + confirmação + backup |
 | `editar_arquivo` | troca um trecho (aceita diferenças de indentação) | idem |
 | `criar_arquivo` | arquivo novo / reescrita | idem |
 | `criar_listagem` | gerador: `listar()` no controller + `render()` com `ft.DataTable` (colunas da migration) | idem |
 | `criar_crud` | página + migration com `CREATE TABLE` + migrate (plano, verificação) | 1 confirmação |
-| `fleting` | CLI Fleting (allowlist) | comandos sensíveis pedem confirmação |
+| `fleting` | CLI Fleting (allowlist) | nível de cada comando em [Permissões](permissoes.md) |
 | `verificar_projeto` | sintaxe de todos os `.py` | só leitura |
+
+Quais ferramentas o modelo recebe depende de três filtros: a [skill](skills.md) ativa (ex.:
+sem `fleting` fora de projeto Fleting), o papel (perguntas só leem) e as
+[permissões](permissoes.md). Chamadas fora disso aparecem como `🚫 ... recusada`.
 
 Toda escrita em `.py` é **compilada antes** de chegar ao usuário. Se der erro de sintaxe,
 o erro volta ao modelo para ele corrigir, e o arquivo nunca fica quebrado. Se nada for
@@ -65,7 +79,9 @@ contrário.
 | `/contexto` | foco, memória, pergunta pendente, arquivos alterados |
 | `/desfazer` | reverte a última alteração (pilha em `.flai/backups/`) |
 | `/clear` | limpa a memória da conversa |
-| `/tokens` | RAM, contexto e tokens |
+| `/tokens` | RAM, contexto, tokens, uso do contexto por fonte e foco |
+| `/mapa [nome]` | mapa do código / onde está um símbolo |
+| `/skill`, `/permissoes`, `/modelos` | skill ativa, permissões, modelos por papel |
 | ↑ / Tab | histórico (`.flai/input_history`) e autocompletar (prompt_toolkit) |
 
 ## Por que assim (modelo de 3B na CPU)
@@ -88,8 +104,10 @@ Limites conhecidos:
   o que custa ~10 s uma vez.
 - Edições livres grandes (reescrever telas inteiras) ainda falham às vezes. Nesses casos o
   FLAI recusa a alteração e avisa, sem quebrar nada.
-- Contexto mínimo recomendado: **4096**. Abaixo disso o histórico e o contexto são cortados.
-  Use **8192** (cabe na RAM: o KV cache do 3B é ~36 KB/token).
+- Contexto recomendado: **4096–8192** (cabe na RAM: o KV cache do 3B é ~36 KB/token).
+  Com 2048 o FLAI entra em modo compacto: regras resumidas, mapa menor, só as ferramentas
+  necessárias e resposta sem ferramentas quando o arquivo já está no contexto. A pergunta
+  atual nunca é cortada.
 
 ## Testes
 

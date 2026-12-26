@@ -8,6 +8,7 @@ from flai.core.agents.agent_manager import AgentManager
 from flai.core.rag.integrated_rag import IntegratedRAG
 from flai.core.context.context_manager import ContextManager
 from flai.core.intent.intent_manager import IntentManager
+from flai.core.skills.skill_manager import SkillManager
 from flai.cli.utils.ollama_manager import get_ollama_manager
 
 from flai.core.agents import RouterAgent, CRUDAgent, ProjectAgent, FormAgent, DBAgent
@@ -46,6 +47,7 @@ register_component('rag', _create_rag)
 register_component('context_manager', _create_context_manager)
 register_component('intent_manager', _create_intent_manager)
 register_component('ollama', _create_ollama)
+register_component('skill_manager', lambda project_path, **kw: SkillManager(project_path))
 
 
 # ============================================================
@@ -67,6 +69,10 @@ def get_context_manager(project_path: Path) -> ContextManager:
 def get_intent_manager(project_path: Path) -> IntentManager:
     """Obtém instância única do IntentManager para o projeto"""
     return get_component('intent_manager', project_path)
+
+def get_skill_manager(project_path: Path) -> SkillManager:
+    """Obtém instância única do SkillManager para o projeto"""
+    return get_component('skill_manager', project_path)
 
 def get_ollama():
     """Obtém instância única do OllamaManager"""
@@ -107,6 +113,7 @@ __all__ = [
     'get_agent_manager',      # ← JÁ ESTAVA
     'get_context_manager',    # ← JÁ ESTAVA
     'get_intent_manager',     # ← JÁ ESTAVA
+    'get_skill_manager',
     'get_ollama',             # ← JÁ ESTAVA
     # Classes originais
     'IntegratedRAG',

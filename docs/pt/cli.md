@@ -12,6 +12,9 @@ Todos os comandos rodam a partir da raiz de um projeto Fleting (ou com `--projec
 | [`flai config`](#flai-config) | Painel web e configuração pelo terminal |
 | [`flai agent`](#flai-agent) | Agentes registrados |
 | [`flai intent`](#flai-intent) | Intenções (atalhos) e teste de frases |
+| [`flai skill`](#flai-skill) | Skills por contexto (Fleting, Python, as suas) |
+| [`flai permissions`](#flai-permissions) | Permissões por nível e pastas de escrita |
+| [`flai models`](#flai-models) | Modelos por papel (code, chat, embed) |
 
 ---
 
@@ -52,7 +55,10 @@ Abre o assistente. Ao iniciar, ele mostra o plano de recursos:
 | `criar crud de produtos com os campos: nome, preco:float` | Gerador de CRUD (plano → confirmação → execução → verificação) |
 | `criar página contato` / `criar model cliente` | `fleting create page/model` |
 | `fleting list pages`, `fleting db status`, `fleting doctor` | CLI Fleting direto (allowlist) |
-| `o que faz o usuarios_controller?` | O assistente lê o arquivo e responde |
+| `analise o projeto`, `verifica os arquivos do projeto` | Visão geral instantânea pelo mapa (sem modelo) |
+| `o que faz o usuarios_controller?` | O assistente recebe o arquivo no contexto e responde |
+| `quais métodos ele tem?` | Lista pelo mapa, incluindo métodos herdados |
+| `corrija o método listar` (em vários arquivos) | Pergunta qual deles você quer |
 | `e o model dele?` | Usa o foco da conversa (`usuarios`) |
 | `adicione no controller um método contar` | `escrever_metodo` → diff → confirmação |
 | `crie a listagem de usuarios na usuarios_view` | Gerador de listagem (`ft.DataTable`) |
@@ -68,12 +74,16 @@ Abre o assistente. Ao iniciar, ele mostra o plano de recursos:
 | `/contexto` | Foco atual, arquivos recentes, memória, pergunta pendente e arquivos alterados |
 | `/desfazer` | Reverte a última alteração de arquivo (pode repetir: é uma pilha) |
 | `/clear` | Limpa o histórico e a memória da conversa |
-| `/tokens` | RAM, contexto, orçamento e tokens da última resposta |
+| `/tokens` | RAM, contexto, orçamento, tokens da última resposta, uso do contexto por fonte e foco escolhido |
 | `/tokens refresh` | Recalcula o contexto com a RAM atual |
 | `/history` | Últimas trocas da sessão |
 | `/export [arquivo.md]` | Exporta a conversa para Markdown |
 | `/rag index` | (Re)indexa o projeto |
 | `/rag search <consulta>` | Busca semântica no código |
+| `/mapa [nome]` | Mapa do código; com nome, onde está o símbolo e quem importa o arquivo |
+| `/skill [use <nome>\|auto]` | Skill ativa; fixar ou voltar ao automático |
+| `/permissoes` | Níveis de permissão e pastas de escrita |
+| `/modelos` | Modelos por papel e qual está carregado |
 | `/help` | Ajuda completa |
 | `/exit` | Sai |
 
@@ -99,7 +109,18 @@ Toda escrita mostra o diff e pergunta:
 ```
 
 Responder qualquer coisa diferente de `s`/`sim` cancela. O arquivo não é alterado e o
-assistente pergunta o que ajustar.
+assistente pergunta o que ajustar. Para aplicar sem perguntar, veja
+[Permissões](permissoes.md) (`escrita: permitir`).
+
+### Pedido ou pergunta?
+
+Frases que *parecem* comandos só executam quando são pedidos claros:
+
+| Frase | Resultado |
+|---|---|
+| `criar crud de produtos`, `por favor, criar página sobre` | Executa |
+| `como criar página contato?`, `não quero criar crud de produtos` | Só conversa |
+| `ajuda a criar crud de pedidos` | Pergunta "Executar agora? [s/N]" |
 
 ---
 
@@ -115,7 +136,8 @@ flai rag search -q "validação de email"
 flai rag stats
 ```
 
-O índice fica em `.flai/vectordb/`. Os embeddings usam `nomic-embed-text` pelo Ollama.
+O índice fica em `.flai/vectordb/index.db` (SQLite). Os embeddings usam `nomic-embed-text`
+pelo Ollama. Detalhes em [Contexto](contexto.md#busca-no-codigo-rag).
 
 ---
 
@@ -214,3 +236,45 @@ flai intent import -i intents.yaml [--force]
 !!! tip "Use regex ancorados para comandos"
     Padrões sem âncora casam em qualquer lugar da frase (`r"q"` casava com "verifi**q**ue").
     Para comandos de controle, use `^...$`.
+
+---
+
+## `flai skill`
+
+Skills dizem ao FLAI como trabalhar em cada tipo de projeto. Guia completo: [Skills](skills.md).
+
+```bash
+flai skill list
+flai skill show fleting
+flai skill use django | auto
+flai skill add <nome> -d ... -i @instrucoes.md --context ... --trigger ... --detect ... --tool ...
+flai skill test "frase"
+flai skill enable|disable|remove <nome>
+flai skill export -o skills.yaml · flai skill import skills.yaml
+```
+
+---
+
+## `flai permissions`
+
+O que a IA pode fazer, por nível. Guia completo: [Permissões](permissoes.md).
+
+```bash
+flai permissions list
+flai permissions set <leitura|escrita|execucao|destrutivo> <permitir|perguntar|negar>
+flai permissions paths add|remove <pasta> [--leitura]
+flai permissions reset
+```
+
+---
+
+## `flai models`
+
+Um modelo por papel. Guia completo: [Modelos por papel](modelos.md#modelos-por-papel).
+
+```bash
+flai models list
+flai models set <code|chat|embed> <modelo>
+flai models pull <modelo>
+flai models test [modelo ...]
+```

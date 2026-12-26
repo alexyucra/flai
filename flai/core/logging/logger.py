@@ -46,6 +46,9 @@ def setup_logging(
     if console_output:
         console_handler = logging.StreamHandler(sys.stdout)
         console_handler.setFormatter(formatter)
+        # Console só com avisos/erros: diagnóstico (INFO/DEBUG) vai para o arquivo de log,
+        # senão aparece no meio da conversa (spinner, respostas do assistente)
+        console_handler.setLevel(max(level, logging.WARNING))
         root_logger.addHandler(console_handler)
     
     # File handler
