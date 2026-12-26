@@ -390,10 +390,14 @@ class ContextManager:
         return results
 
     def get_prompt_parts(self, query: str, k: int = 3,
-                         exclude: tuple = ("project_code",)) -> List[str]:
-        """Trechos das documentações, rotulados com a fonte, em ordem de prioridade."""
+                         exclude: tuple = ("project_code",),
+                         only: Optional[List[str]] = None) -> List[str]:
+        """Trechos das documentações, rotulados com a fonte, em ordem de prioridade.
+
+        `only`: restringe às fontes da skill ativa (None = todas)."""
         ids = [s.id for s in self.sources.values()
-               if s.enabled and s.rag_indexed and s.id not in exclude]
+               if s.enabled and s.rag_indexed and s.id not in exclude
+               and (only is None or s.id in only)]
         results = self.search_contexts(query, ids, k=k)
         if not results:
             return []

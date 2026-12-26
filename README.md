@@ -11,8 +11,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![Ollama](https://img.shields.io/badge/IA-Ollama%20local-black)](https://ollama.com)
 [![Fleting](https://img.shields.io/badge/framework-Fleting-purple)](https://alexyucra.github.io/Fleting/)
+[![Docs](https://img.shields.io/badge/docs-FLAI-orange)](https://alexyucra.github.io/flai/)
 
-[Começar em 3 minutos](#-comece-em-3-minutos) · [Veja funcionando](#-veja-o-flai-em-ação) · [Recursos](#-o-que-o-flai-faz) · [Contribuir](#-contribua)
+[📖 Documentação](https://alexyucra.github.io/flai/) · [Começar em 3 minutos](#-comece-em-3-minutos) · [Veja funcionando](#-veja-o-flai-em-ação) · [Recursos](#-o-que-o-flai-faz) · [Contribuir](#-contribua)
 
 </div>
 
@@ -85,6 +86,8 @@ flai shell -m qwen2.5-coder:1.5b
 
 Pronto! Digite `criar crud de clientes` e veja a mágica acontecer. ✨
 
+> 📖 Guia completo de instalação e uso na [documentação oficial](https://alexyucra.github.io/flai/).
+
 ---
 
 ## ✨ O que o FLAI faz
@@ -111,6 +114,7 @@ Pronto! Digite `criar crud de clientes` e veja a mágica acontecer. ✨
 
 ### 🛡️ Seguro por padrão
 - Pede confirmação antes de comandos que apagam arquivos ou rodam migrations.
+- **Permissões configuráveis** por nível (leitura, escrita, execução, destrutivo) e pastas onde a IA pode escrever: `flai permissions list`.
 - Bloqueia nomes perigosos (`../`), comandos fora da lista e URLs inseguras.
 - Painel web acessível só pela sua máquina (`127.0.0.1`).
 - Nenhum provedor de IA externo vem ativado.
@@ -124,7 +128,17 @@ Pronto! Digite `criar crud de clientes` e veja a mágica acontecer. ✨
 | `qwen2.5-coder:1.5b` | ~1 GB | ~3 GB | **Começar**, notebooks, uso diário |
 | `qwen2.5-coder:7b` | ~4,7 GB | ~6,5 GB | Respostas mais elaboradas |
 
+Use um modelo para **código** e outro para **conversa** (o FLAI carrega um por vez):
+
+```bash
+flai models list                    # catálogo, instalados e papel de cada um
+flai models set chat qwen2.5:3b     # papéis: code | chat | embed
+flai models pull qwen2.5:3b
+flai models test                    # mini-teste de velocidade e qualidade
+```
+
 Não sabe quanto tem livre? Abra o `flai shell` e digite `/tokens`. O FLAI mostra tudo.
+Mais detalhes na [documentação](https://alexyucra.github.io/flai/).
 
 ---
 
@@ -135,8 +149,11 @@ Não sabe quanto tem livre? Abra o `flai shell` e digite `/tokens`. O FLAI mostr
 | `/help` | Ajuda completa |
 | `/tokens` · `/tokens refresh` | RAM, contexto e uso de tokens |
 | `/rag index` · `/rag search <texto>` | Indexar e buscar no código |
+| `/skill` · `/skill use <nome>` · `/skill auto` | Ver/fixar a skill (Fleting, Python, ou as suas via `flai skill add`) |
 | `/history` · `/export` · `/clear` | Histórico da conversa |
 | `/exit` | Sair |
+
+Referência completa de comandos na [documentação](https://alexyucra.github.io/flai/).
 
 Ajuste fino em `.flai/config.json`:
 
@@ -166,7 +183,8 @@ Ajuste fino em `.flai/config.json`:
 - [x] IA local com controle de RAM e tokens
 - [x] Busca semântica leve (RAG)
 - [x] Travas de segurança e confirmações
-- [ ] Campos do CRUD (`com nome, preco`) gerados direto no model
+- [x] Campos do CRUD (`com nome, preco`) gerados direto no model
+- [x] Skills por contexto (Fleting, Python e as suas)
 - [ ] Login no painel web
 - [ ] Mais modelos e idiomas
 
@@ -181,6 +199,7 @@ O FLAI é **open source** e feito pela comunidade. Toda ajuda conta:
 - ⭐ **Dê uma estrela** no repositório: ajuda muito o projeto a ser encontrado!
 - 🐛 Reporte bugs e sugira recursos nas [issues](https://github.com/alexyucra/flai/issues).
 - 🔧 Envie um PR: veja o [CONTRIBUTING.md](CONTRIBUTING.md).
+- 📖 Melhore a [documentação](https://alexyucra.github.io/flai/).
 
 Para desenvolver:
 
@@ -197,7 +216,7 @@ uv run pytest flai/test/test_security_controls.py flai/test/test_resources.py fl
 
 - 📖 [Documentação do Fleting](https://alexyucra.github.io/Fleting/)
 - 🎥 [Canal LatinDev no YouTube](https://www.youtube.com/@LatinDev) · [Curso completo de Fleting](https://youtu.be/sm3jWfd1ceU)
-- 📂 [Documentação do FLAI](docs/)
+- 📘 [Documentação do FLAI](https://alexyucra.github.io/flai/)
 
 ---
 

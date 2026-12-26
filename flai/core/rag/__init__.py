@@ -1,6 +1,1 @@
-"""Módulo RAG com LangChain para busca semântica (opcional)"""
-from .indexer import Indexer
-from .retriever import Retriever
-from .embeddings import Embeddings
-
-__all__ = ["Indexer", "Retriever", "Embeddings"]
+"""RAG local do FLAI: índice leve em .flai/vectordb (ver rag_manager.py)."""

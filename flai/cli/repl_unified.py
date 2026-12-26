@@ -195,7 +195,8 @@ class FLAIUnifiedREPL:
         self._initialized = False
     
     SLASH_COMMANDS = ["/help", "/contexto", "/desfazer", "/history", "/export", "/clear",
-                      "/tokens", "/tokens refresh", "/rag index", "/rag search", "/exit"]
+                      "/tokens", "/tokens refresh", "/rag index", "/rag search", "/skill",
+                      "/skill use", "/skill auto", "/permissoes", "/modelos", "/mapa", "/exit"]
 
     async def _read_input(self) -> str:
         """prompt_toolkit (histórico em disco + autocompletar) com fallback para input simples."""
@@ -229,6 +230,26 @@ class FLAIUnifiedREPL:
         changed = self.router.toolbox.changed_files
         console.print(f"  alterados nesta sessão: {', '.join(changed) or '-'}")
 
+    def _handle_skill(self, args):
+        sm = self.router.skill_manager
+        if args and args[0] == 'auto':
+            sm.unpin()
+            self.router.apply_skill()
+            console.print("[green]✅ Seleção automática de skill[/green]")
+        elif len(args) > 1 and args[0] == 'use':
+            if sm.pin(args[1]):
+                self.router.apply_skill()
+                console.print(f"[green]📌 Skill '{args[1]}' fixada[/green]")
+            else:
+                console.print(f"[red]❌ Skill '{args[1]}' não encontrada ou desabilitada[/red]")
+        else:
+            active = self.router.active_skill
+            console.print(f"[bold cyan]🧩 Skill ativa:[/bold cyan] {active.name if active else '-'}"
+                          f"{' (fixada)' if sm.pinned else ' (automática)'}")
+            for s in sm.list_skills(enabled_only=True):
+                console.print(f"  • {s.name}: {s.description}")
+            console.print("[dim]/skill use <nome> · /skill auto · flai skill add ...[/dim]")
+
     def _pause_spinner(self):
         if self._status is not None:
             self._status.stop()
@@ -247,23 +268,17 @@ class FLAIUnifiedREPL:
         return answer or default
 
     def _load_config(self):
-        """Carrega configuração do projeto"""
+        """Carrega configuração do projeto; modelo inicial = papel 'code' do Model Registry."""
+        import json
+        from flai.core.models import ModelRegistry
         config_file = self.project_path / ".flai" / "config.json"
-        if config_file.exists():
-            import json
-            try:
-                with open(config_file) as f:
-                    config = json.load(f)
-                    self.config = config
-                    if not self.model:
-                        self.model = config.get("model", "flai-coder")
-            except:
-                if not self.model:
-                    self.model = "flai-coder"
-        else:
-            if not self.model:
-                self.model = "flai-coder"
-    
+        try:
+            self.config = json.loads(config_file.read_text(encoding="utf-8")) if config_file.exists() else {}
+        except (OSError, ValueError):
+            self.config = {}
+        if not self.model:
+            self.model = ModelRegistry(self.project_path).get("code")
+
     def _initialize(self) -> bool:
         """Inicializa ambiente (verifica Ollama, etc)"""
         if self._initialized:
@@ -315,6 +330,12 @@ class FLAIUnifiedREPL:
             t = self.router.last_tokens
             console.print(f"[dim]Última pergunta: estimado {t['estimated_prompt']} · "
                           f"real prompt {t['prompt']} + resposta {t['output']}[/dim]")
+        if self.router.last_context_usage:
+            console.print(f"[dim]Contexto do turno por fonte: {self.router.last_context_usage}[/dim]")
+        focus = self.router.last_focus
+        if focus:
+            alvo = focus.target.label if focus.target else "-"
+            console.print(f"[dim]Foco: {focus.status} · {alvo} · {focus.reason}[/dim]")
         console.print('[dim]Ajuste em .flai/config.json: "context_tokens", "max_tokens", '
                       '"use_optimized_model". /tokens refresh recalcula com a RAM atual.[/dim]')
 
@@ -339,6 +360,10 @@ class FLAIUnifiedREPL:
 ║      • converse livremente: a IA lê, edita (com diff) e lembra      ║
 ║      • /contexto        - Foco, memória e arquivos recentes         ║
 ║      • /desfazer        - Reverte a última alteração de arquivo     ║
+║      • /skill [use <nome>|auto] - Skill ativa (Fleting, Python...)  ║
+║      • /permissoes      - Níveis: leitura, escrita, execução...     ║
+║      • /modelos         - Modelos por papel (code, chat, embed)     ║
+║      • /mapa [nome]     - Mapa do código / onde está um símbolo     ║
 ║      • /help            - Mostra ajuda completa                     ║
 ║      • /history         - Mostra histórico da sessão                ║
 ║      • /export          - Exporta histórico para Markdown           ║
@@ -389,6 +414,44 @@ class FLAIUnifiedREPL:
 
         elif command in ('contexto', 'context'):
             self._show_context()
+            return True
+
+        elif command in ('mapa', 'map'):
+            pm = self.router.project_map
+            stats = pm.refresh()
+            if len(cmd_parts) > 1:
+                name = cmd.split(maxsplit=1)[1]  # preserva maiúsculas
+                hits = pm.find(name)
+                for s in hits:
+                    owner = f"{s.parent}." if s.parent else ""
+                    console.print(f"  {s.path}:{s.line}  {s.kind} {owner}{s.signature}")
+                if hits:
+                    deps = pm.dependents(hits[0].path)
+                    console.print(f"[dim]Importado por: {', '.join(deps) or '-'}[/dim]")
+                else:
+                    console.print(f"[yellow]Nenhum símbolo '{name}'[/yellow]")
+            else:
+                console.print(self.router._code_outline(max_chars=6000))
+                console.print(f"[dim]{stats['total']} arquivos .py · {stats['updated']} atualizados "
+                              f"agora · cache .flai/project_map.db[/dim]")
+            return True
+
+        elif command in ('modelos', 'models'):
+            from flai.cli.commands.models import render
+            render(self.router.models, self.ollama.list_local_models())
+            console.print(f"[dim]Carregado agora: {self.router.model} · papel: "
+                          f"{self.router.role or 'único'}[/dim]")
+            return True
+
+        elif command in ('permissoes', 'permissões', 'permissions'):
+            from flai.cli.commands.permissions import render
+            from flai.core.security.permissions import Permissions
+            render(Permissions.load(self.project_path))
+            console.print("[dim]Alterar: flai permissions set <nivel> <permitir|perguntar|negar>[/dim]")
+            return True
+
+        elif command == 'skill':
+            self._handle_skill(cmd_parts[1:])
             return True
 
         elif command in ('desfazer', 'undo'):

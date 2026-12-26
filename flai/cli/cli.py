@@ -71,7 +71,11 @@ def print_help():
 
         "🎯 Intent Commands": [
             ("flai intent list", "List supported intents"),
-            ("flai intent test \"<frase>\"", "Test which intent a phrase triggers")
+            ("flai intent test \"<frase>\"", "Test which intent a phrase triggers"),
+            ("flai skill list", "List skills (context knowledge) and the active one"),
+            ("flai permissions list", "Show permission levels (read/write/execute/destructive)"),
+            ("flai models list", "Models catalog, installed models and roles (code/chat/embed)"),
+            ("flai skill use <nome|auto>", "Pin a skill or return to automatic selection")
         ],
 
         "⚙️ Config Commands": [
@@ -286,6 +290,14 @@ _typer_group("agent", "agent", "Agentes: list | show | enable | disable | create
 _typer_group("intent", "intent",
              "Intenções: list | show | add | remove | pattern-add | keyword-add | enable | "
              "disable | test | export | import")
+_typer_group("permissions", "permissions",
+             "Permissões por nível (leitura | escrita | execucao | destrutivo): "
+             "list | set <nivel> <permitir|perguntar|negar> | paths add|remove <pasta> | reset")
+_typer_group("models", "models",
+             "Modelos por papel (code | chat | embed): list | set <papel> <modelo> | pull <modelo> | test")
+_typer_group("skill", "skill",
+             "Skills por contexto (Fleting, Django, SQL...): list | show | add | remove | "
+             "enable | disable | use | test | export | import")
 
 def main():
 

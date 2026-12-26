@@ -346,6 +346,30 @@ Não faça referência a arquivos ou pastas externas.
         except Exception:
             return {}
 
+    def unload(self, model: str) -> bool:
+        """Descarrega o modelo da RAM agora (keep_alive=0): um modelo carregado por vez."""
+        try:
+            r = self._api("POST", "/api/generate", {"model": model, "keep_alive": 0}, timeout=30)
+            return r.status_code == 200
+        except Exception:
+            return False
+
+    def pull(self, model: str, on_progress=None) -> bool:
+        """Baixa um modelo (/api/pull) mostrando o progresso."""
+        import requests
+        try:
+            with requests.post(f"{self.server_url}/api/pull", json={"model": model, "stream": True},
+                               stream=True, timeout=3600) as r:
+                if r.status_code != 200:
+                    return False
+                for line in r.iter_lines():
+                    if line and on_progress:
+                        on_progress(json.loads(line))
+            return model in self.list_local_models() or f"{model}:latest" in self.list_local_models()
+        except Exception as e:
+            logger.error(f"Falha ao baixar {model}: {e}")
+            return False
+
     def show_model(self, model: str) -> Dict:
         try:
             r = self._api("POST", "/api/show", {"model": model}, timeout=15)

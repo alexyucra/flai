@@ -63,7 +63,7 @@ def test_index_search_and_skip_dirs(project):
     hits = rag.search("autenticar usuario senha", k=2)
     assert hits[0]["source"] == "app/controllers/login_controller.py"
     assert 0 <= hits[0]["score"] < hits[1]["score"]  # distância menor = mais parecido
-    sources = {c["source"] for c in rag._load()["chunks"]}
+    sources = set(rag.sources())
     assert not any(s.startswith((".venv", "data")) for s in sources)
 
 
@@ -82,7 +82,7 @@ def test_incremental_reindex_and_removed_files(project):
 
     (project / "README.md").unlink()
     rag.index_project(verbose=False)
-    assert "README.md" not in rag._load()["files"]
+    assert "README.md" not in rag.sources() and rag.chunk_count("README.md") == 0
 
 
 def test_index_persists_and_reloads(project):
@@ -126,5 +126,50 @@ def test_langchain_ollama_semantic_search(project):
 
     hits = rag.search("onde fica a verificação de senha do usuário?", k=3)
     assert hits[0]["source"] == "app/controllers/login_controller.py"
-    vec = rag._load()["chunks"][0]["vector"]
+    vec = rag.vectors(1)[0]
     assert len(vec) == 768 and math.isclose(sum(x * x for x in vec), 1.0, rel_tol=1e-3)
+
+
+# ---------------------------------------------------------------- SQLite (Fase 3)
+def test_migrates_legacy_json_without_reembedding(project):
+    import json
+    vec = [1.0] + [0.0] * 7
+    d = project / ".flai" / "vectordb"
+    d.mkdir(parents=True)
+    (d / "index.json").write_text(json.dumps({
+        "model": "custom", "files": {"app/x.py": "abc"},
+        "chunks": [{"source": "app/x.py", "content": "def x(): pass", "vector": vec}]}),
+        encoding="utf-8")
+    rag = RAGManager(project, embed_fn=lambda texts: [vec for _ in texts])
+    assert rag.sources() == ["app/x.py"] and rag.chunk_count() == 1
+    assert not (d / "index.json").exists() and (d / "index.db").exists()
+    assert rag.search("x", k=1)[0]["content"] == "def x(): pass"
+
+
+def test_vectors_stored_compact(project):
+    rag = RAGManager(project, embed_fn=fake_embed)
+    rag.index_project(verbose=False)
+    blob = rag.db.execute("SELECT vector FROM chunks LIMIT 1").fetchone()[0]
+    assert len(blob) == 4 * len(rag.vectors(1)[0])        # float32
+
+
+def test_search_prefix_filter(project):
+    rag = RAGManager(project, embed_fn=fake_embed)
+    rag.index_project(verbose=False)
+    hits = rag.search("produtos", k=5, prefix="app/controllers")
+    assert hits and all(h["source"].startswith("app/controllers/") for h in hits)
+
+
+def test_failed_index_rolls_back(project):
+    rag = RAGManager(project, embed_fn=fake_embed)
+    rag.index_project(verbose=False)
+    before = rag.chunk_count()
+
+    def boom(texts):
+        raise RuntimeError("ollama caiu")
+
+    (project / "app" / "novo.py").write_text("def novo(): pass\n", encoding="utf-8")
+    broken = RAGManager(project, embed_fn=boom)
+    assert not broken.index_project(verbose=False)
+    broken.close()
+    assert RAGManager(project, embed_fn=fake_embed).chunk_count() == before
